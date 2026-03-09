@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Underpainting - Tone Simplifier</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #1a1a1a;
+            color: #e0e0e0;
+            min-height: 100vh;
+        }
+        h1 {
+            text-align: center;
+            color: #fff;
+            margin-bottom: 30px;
+        }
+        .controls {
+            display: flex;
+            gap: 20px;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+        .control-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        label {
+            font-weight: 500;
+        }
+        input[type="range"] {
+            width: 150px;
+            cursor: pointer;
+        }
+        #toneValue {
+            min-width: 24px;
+            text-align: center;
+            font-weight: bold;
+            color: #4a9eff;
+        }
+        button {
+            background: #4a9eff;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+            transition: background 0.2s;
+        }
+        button:hover {
+            background: #3a8eef;
+        }
+        button:disabled {
+            background: #555;
+            cursor: not-allowed;
+        }
+        .drop-zone {
+            border: 3px dashed #444;
+            border-radius: 12px;
+            padding: 60px 20px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s;
+            margin-bottom: 30px;
+        }
+        .drop-zone:hover, .drop-zone.drag-over {
+            border-color: #4a9eff;
+            background: rgba(74, 158, 255, 0.1);
+        }
+        .drop-zone p {
+            margin: 0;
+            font-size: 18px;
+            color: #888;
+        }
+        .drop-zone.drag-over p {
+            color: #4a9eff;
+        }
+        .image-container {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+        @media (max-width: 768px) {
+            .image-container {
+                grid-template-columns: 1fr;
+            }
+        }
+        .image-box {
+            background: #252525;
+            border-radius: 8px;
+            padding: 15px;
+        }
+        .image-box h3 {
+            margin: 0 0 10px 0;
+            font-size: 14px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: #888;
+        }
+        .image-box canvas, .image-box img {
+            width: 100%;
+            height: auto;
+            display: block;
+            border-radius: 4px;
+        }
+        #status {
+            text-align: center;
+            padding: 10px;
+            color: #888;
+            font-style: italic;
+        }
+        .hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+    <h1>Underpainting</h1>
+
+    <div class="controls">
+        <div class="control-group">
+            <label for="tones">Tones:</label>
+            <input type="range" id="tones" min="2" max="12" value="5">
+            <span id="toneValue">5</span>
+        </div>
+        <div class="control-group">
+            <label for="smoothing">Smoothing:</label>
+            <input type="range" id="smoothing" min="0" max="15" value="5">
+            <span id="smoothingValue">5</span>
+        </div>
+        <div class="control-group">
+            <label for="edgeThreshold">Edge Strength:</label>
+            <input type="range" id="edgeThreshold" min="5" max="50" value="20">
+            <span id="edgeValue">20</span>
+        </div>
+        <button id="downloadBtn" class="hidden">Download Result</button>
+    </div>
+
+    <div class="drop-zone" id="dropZone">
+        <p>Drop an image here or click to select</p>
+        <input type="file" id="fileInput" accept="image/*" style="display: none;">
+    </div>
+
+    <div id="status"></div>
+
+    <div class="image-container hidden" id="imageContainer">
+        <div class="image-box">
+            <h3>Original</h3>
+            <canvas id="originalCanvas"></canvas>
+        </div>
+        <div class="image-box">
+            <h3>Simplified</h3>
+            <canvas id="outputCanvas"></canvas>
+        </div>
+    </div>
+
+    <script>
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+        const tonesSlider = document.getElementById('tones');
+        const toneValue = document.getElementById('toneValue');
+        const smoothingSlider = document.getElementById('smoothing');
+        const smoothingValue = document.getElementById('smoothingValue');
+        const edgeSlider = document.getElementById('edgeThreshold');
+        const edgeValue = document.getElementById('edgeValue');
+        const originalCanvas = document.getElementById('originalCanvas');
+        const outputCanvas = document.getElementById('outputCanvas');
+        const imageContainer = document.getElementById('imageContainer');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const status = document.getElementById('status');
+
+        let currentImage = null;
+        let currentFileName = 'image';
+        let processing = false;
+
+        // Drop zone events
+        dropZone.addEventListener('click', () => fileInput.click());
+
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('drag-over');
+        });
+
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('drag-over');
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('drag-over');
+            const file = e.dataTransfer.files[0];
+            if (file && file.type.startsWith('image/')) {
+                currentFileName = file.name.replace(/\.[^/.]+$/, '');
+                loadImage(file);
+            }
+        });
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files[0]) {
+                currentFileName = e.target.files[0].name.replace(/\.[^/.]+$/, '');
+                loadImage(e.target.files[0]);
+            }
+        });
+
+        tonesSlider.addEventListener('input', (e) => {
+            toneValue.textContent = e.target.value;
+            if (currentImage) processImage();
+        });
+
+        smoothingSlider.addEventListener('input', (e) => {
+            smoothingValue.textContent = e.target.value;
+            if (currentImage) processImage();
+        });
+
+        edgeSlider.addEventListener('input', (e) => {
+            edgeValue.textContent = e.target.value;
+            if (currentImage) processImage();
+        });
+
+        downloadBtn.addEventListener('click', () => {
+            const link = document.createElement('a');
+            link.download = `${currentFileName}_underpainting.png`;
+            link.href = outputCanvas.toDataURL('image/png');
+            link.click();
+        });
+
+        function loadImage(file) {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.onload = () => {
+                    currentImage = img;
+
+                    // Draw original
+                    originalCanvas.width = img.width;
+                    originalCanvas.height = img.height;
+                    const ctx = originalCanvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0);
+
+                    imageContainer.classList.remove('hidden');
+                    downloadBtn.classList.remove('hidden');
+
+                    processImage();
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        async function processImage() {
+            if (!currentImage || processing) return;
+            processing = true;
+            status.textContent = 'Processing...';
+
+            // Use setTimeout to allow UI to update
+            await new Promise(r => setTimeout(r, 10));
+
+            const numTones = parseInt(tonesSlider.value);
+            const smoothRadius = parseInt(smoothingSlider.value);
+            const edgeThreshold = parseInt(edgeSlider.value);
+
+            const ctx = originalCanvas.getContext('2d');
+            const width = currentImage.width;
+            const height = currentImage.height;
+
+            // Get image data
+            const imageData = ctx.getImageData(0, 0, width, height);
+            const data = imageData.data;
+
+            // Convert to grayscale
+            const gray = new Uint8Array(width * height);
+            for (let i = 0; i < gray.length; i++) {
+                const idx = i * 4;
+                gray[i] = Math.round(0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]);
+            }
+
+            // Apply edge-preserving bilateral filter
+            status.textContent = 'Smoothing...';
+            await new Promise(r => setTimeout(r, 10));
+            const smoothed = smoothRadius > 0
+                ? bilateralFilter(gray, width, height, smoothRadius, edgeThreshold)
+                : gray;
+
+            // K-Means clustering
+            status.textContent = 'Clustering tones...';
+            await new Promise(r => setTimeout(r, 10));
+            const simplified = kMeans(smoothed, numTones);
+
+            // Create output
+            outputCanvas.width = width;
+            outputCanvas.height = height;
+            const outCtx = outputCanvas.getContext('2d');
+            const outData = outCtx.createImageData(width, height);
+
+            for (let i = 0; i < simplified.length; i++) {
+                const idx = i * 4;
+                const val = simplified[i];
+                outData.data[idx] = val;
+                outData.data[idx + 1] = val;
+                outData.data[idx + 2] = val;
+                outData.data[idx + 3] = 255;
+            }
+
+            outCtx.putImageData(outData, 0, 0);
+            status.textContent = '';
+            processing = false;
+        }
+
+        function bilateralFilter(data, width, height, radius, edgeThreshold) {
+            // Edge-preserving filter: only averages pixels with similar values
+            const result = new Uint8Array(data.length);
+
+            for (let y = 0; y < height; y++) {
+                for (let x = 0; x < width; x++) {
+                    const idx = y * width + x;
+                    const centerVal = data[idx];
+
+                    let sum = 0;
+                    let weight = 0;
+
+                    for (let dy = -radius; dy <= radius; dy++) {
+                        for (let dx = -radius; dx <= radius; dx++) {
+                            const ny = y + dy;
+                            const nx = x + dx;
+
+                            if (ny >= 0 && ny < height && nx >= 0 && nx < width) {
+                                const nidx = ny * width + nx;
+                                const neighborVal = data[nidx];
+                                const diff = Math.abs(neighborVal - centerVal);
+
+                                // Only include neighbors with similar intensity
+                                if (diff <= edgeThreshold) {
+                                    // Weight by spatial distance
+                                    const spatialDist = Math.sqrt(dx * dx + dy * dy);
+                                    const w = 1 / (1 + spatialDist);
+                                    sum += neighborVal * w;
+                                    weight += w;
+                                }
+                            }
+                        }
+                    }
+
+                    result[idx] = weight > 0 ? Math.round(sum / weight) : centerVal;
+                }
+            }
+
+            return result;
+        }
+
+        function kMeans(data, k, maxIterations = 10) {
+            // Initialize centers using k-means++ style
+            const centers = [];
+            const usedValues = new Set();
+
+            // First center: random pixel value
+            centers.push(data[Math.floor(Math.random() * data.length)]);
+            usedValues.add(centers[0]);
+
+            // Subsequent centers: spread across range
+            for (let i = 1; i < k; i++) {
+                let maxDist = -1;
+                let bestValue = 0;
+
+                // Sample some pixels and pick one far from existing centers
+                for (let j = 0; j < 100; j++) {
+                    const val = data[Math.floor(Math.random() * data.length)];
+                    if (usedValues.has(val)) continue;
+
+                    let minDist = Infinity;
+                    for (const c of centers) {
+                        minDist = Math.min(minDist, Math.abs(val - c));
+                    }
+
+                    if (minDist > maxDist) {
+                        maxDist = minDist;
+                        bestValue = val;
+                    }
+                }
+                centers.push(bestValue);
+                usedValues.add(bestValue);
+            }
+
+            // K-means iterations
+            const labels = new Uint8Array(data.length);
+
+            for (let iter = 0; iter < maxIterations; iter++) {
+                // Assign labels
+                for (let i = 0; i < data.length; i++) {
+                    let minDist = Infinity;
+                    let bestLabel = 0;
+                    for (let j = 0; j < k; j++) {
+                        const dist = Math.abs(data[i] - centers[j]);
+                        if (dist < minDist) {
+                            minDist = dist;
+                            bestLabel = j;
+                        }
+                    }
+                    labels[i] = bestLabel;
+                }
+
+                // Update centers
+                const sums = new Float64Array(k);
+                const counts = new Uint32Array(k);
+
+                for (let i = 0; i < data.length; i++) {
+                    sums[labels[i]] += data[i];
+                    counts[labels[i]]++;
+                }
+
+                for (let j = 0; j < k; j++) {
+                    if (counts[j] > 0) {
+                        centers[j] = Math.round(sums[j] / counts[j]);
+                    }
+                }
+            }
+
+            // Create output with center values
+            const result = new Uint8Array(data.length);
+            for (let i = 0; i < data.length; i++) {
+                result[i] = centers[labels[i]];
+            }
+
+            return result;
+        }
+    </script>
+</body>
+</html>
